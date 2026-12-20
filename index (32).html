@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>මුහුණ හඳුනාගැනීම · Face Recognition</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js"></script>
+<style>
+  :root{
+    --bg:#10161c; --panel:#18212a; --line:#2a3744; --text:#e8eef3; --muted:#8fa1b0;
+    --accent:#35d0a5; --warn:#f2b84b; --bad:#ef6a6a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:'Noto Sans Sinhala','Space Grotesk',system-ui,sans-serif;line-height:1.55}
+  header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+  h1{font-size:1.15rem;margin:0;font-weight:700}
+  .lang button{background:none;border:1px solid var(--line);color:var(--muted);padding:6px 12px;cursor:pointer;font:inherit}
+  .lang button.on{color:var(--bg);background:var(--accent);border-color:var(--accent)}
+  main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:20px;padding:20px;max-width:1150px;margin:0 auto}
+  @media(max-width:860px){main{grid-template-columns:1fr}}
+  .stage{position:relative;background:#000;aspect-ratio:4/3;overflow:hidden;border:1px solid var(--line)}
+  .stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+  .stage .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;color:var(--muted)}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center}
+  button.btn{background:var(--accent);color:#06241b;border:0;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer}
+  button.btn.alt{background:transparent;color:var(--text);border:1px solid var(--line)}
+  button.btn:disabled{opacity:.4;cursor:not-allowed}
+  button.btn:focus-visible,input:focus-visible{outline:2px solid var(--warn);outline-offset:2px}
+  .card{background:var(--panel);border:1px solid var(--line);padding:16px;margin-bottom:16px}
+  .card h2{margin:0 0 10px;font-size:1rem}
+  input[type=text]{width:100%;padding:10px;background:var(--bg);border:1px solid var(--line);color:var(--text);font:inherit}
+  input[type=range]{width:100%;accent-color:var(--accent)}
+  .hint{color:var(--muted);font-size:.85rem;margin:6px 0 0}
+  .status{font-size:.9rem;color:var(--warn)}
+  ul{list-style:none;margin:0;padding:0}
+  li.person{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+  li.person:last-child{border:0}
+  li .n{font-weight:600} li .c{color:var(--muted);font-size:.8rem;margin-left:8px}
+  li button{background:none;border:1px solid var(--line);color:var(--bad);padding:4px 10px;cursor:pointer;font:inherit}
+  footer{max-width:1150px;margin:0 auto;padding:0 20px 30px;color:var(--muted);font-size:.8rem}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="t-title"></h1>
+  <div class="lang"><button id="l-si" class="on">සිංහල</button><button id="l-en">English</button></div>
+</header>
+
+<main>
+  <section>
+    <div class="stage">
+      <div class="msg" id="stageMsg"></div>
+      <video id="video" autoplay muted playsinline hidden></video>
+      <canvas id="overlay"></canvas>
+    </div>
+    <div class="row">
+      <button class="btn" id="startBtn"></button>
+      <button class="btn alt" id="stopBtn" disabled></button>
+      <span class="status" id="status"></span>
+    </div>
+  </section>
+
+  <aside>
+    <div class="card">
+      <h2 id="t-reg"></h2>
+      <input type="text" id="nameInput" maxlength="40">
+      <div class="row">
+        <button class="btn alt" id="sampleBtn" disabled></button>
+        <button class="btn" id="saveBtn" disabled></button>
+      </div>
+      <p class="hint" id="sampleInfo"></p>
+      <p class="hint" id="t-tip"></p>
+    </div>
+
+    <div class="card">
+      <h2 id="t-people"></h2>
+      <ul id="peopleList"></ul>
+      <div class="row">
+        <button class="btn alt" id="exportBtn"></button>
+        <button class="btn alt" id="importBtn"></button>
+        <input type="file" id="importFile" accept=".json" hidden>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 id="t-thr"></h2>
+      <input type="range" id="thr" min="0.35" max="0.7" step="0.01" value="0.5">
+      <p class="hint"><span id="thrVal">0.50</span> · <span id="t-thrHint"></span></p>
+    </div>
+  </aside>
+</main>
+<footer id="t-foot"></footer>
+
+<script>
+const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
+const STORE_KEY = 'face_people_v1';
+
+const T = {
+  si:{
+    title:'මුහුණ හඳුනාගැනීම', start:'කැමරාව පටන් ගන්න', stop:'නවත්වන්න',
+    stageIdle:'"කැමරාව පටන් ගන්න" ඔබන්න', loading:'Models load වෙමින්… (පළමු වතාවට තත්පර කිහිපයක් යයි)',
+    ready:'සූදානම්. කැමරාව ඉදිරියට එන්න.', noFace:'මුහුණක් නැහැ', reg:'අලුත් කෙනෙක් Register කරන්න',
+    name:'නම ලියන්න', sample:'ඡායාරූපයක් ගන්න', save:'සුරකින්න',
+    samples:n=>`ගත්ත ඡායාරූප: ${n}  (3-5ක් නිර්දේශයි)`, tip:'වෙනස් කෝණ සහ එළිය සමඟ ඡායාරූප කිහිපයක් ගන්න.',
+    people:'සුරකින ලද අය', none:'තවම කිසිවෙක් නැහැ', del:'මකන්න', photos:'ඡායා',
+    export:'Export (JSON)', import:'Import', thr:'සංවේදීතාව (Threshold)',
+    thrHint:'අඩු = දැඩි (වැරදි ගැලපීම් අඩු), වැඩි = ලිහිල්',
+    unknown:'නොදන්නා', needName:'මුලින් නම ලියන්න', needSample:'මුලින් ඡායාරූපයක් ගන්න',
+    saved:n=>`${n} සුරැකුණා`, delConfirm:n=>`${n} මකන්නද?`, camErr:'කැමරාව විවෘත කළ නොහැක. අවසරය (permission) දී, HTTPS හෝ localhost භාවිතා කරන්න.',
+    modelErr:'Models load කළ නොහැක. Internet සම්බන්ධතාව බලන්න.', imported:'Import සාර්ථකයි', badFile:'වැරදි ෆයිල් එකක්',
+    foot:'සියලු මුහුණු දත්ත ඔබේ browser එකේම (localStorage) තබයි. කිසිවක් server එකකට යවන්නේ නැහැ. වෙනත් අයගේ මුහුණු ගබඩා කරන්න පෙර ඔවුන්ගේ අවසරය ගන්න.'
+  },
+  en:{
+    title:'Face Recognition', start:'Start camera', stop:'Stop',
+    stageIdle:'Press "Start camera"', loading:'Loading models… (a few seconds the first time)',
+    ready:'Ready. Step in front of the camera.', noFace:'No face found', reg:'Register a new person',
+    name:'Enter name', sample:'Capture photo', save:'Save person',
+    samples:n=>`Photos captured: ${n}  (3-5 recommended)`, tip:'Take a few photos from different angles and lighting.',
+    people:'Saved people', none:'Nobody yet', del:'Delete', photos:'photos',
+    export:'Export (JSON)', import:'Import', thr:'Sensitivity (threshold)',
+    thrHint:'lower = stricter (fewer wrong matches), higher = looser',
+    unknown:'Unknown', needName:'Enter a name first', needSample:'Capture a photo first',
+    saved:n=>`${n} saved`, delConfirm:n=>`Delete ${n}?`, camErr:'Cannot open the camera. Allow permission and use HTTPS or localhost.',
+    modelErr:'Could not load models. Check your internet connection.', imported:'Import successful', badFile:'Invalid file',
+    foot:'All face data stays in your browser (localStorage). Nothing is sent to a server. Get people\'s permission before storing their faces.'
+  }
+};
+let lang = localStorage.getItem('face_lang') || 'si';
+const $ = id => document.getElementById(id);
+
+let people = [];           // [{name, descriptors:[[128 nums],...]}]
+let pending = [];          // descriptors captured for the person being registered
+let matcher = null, modelsReady = false, stream = null, timer = null, busy = false;
+
+function loadPeople(){
+  try{ people = JSON.parse(localStorage.getItem(STORE_KEY)) || []; }catch(e){ people = []; }
+}
+function savePeople(){
+  try{ localStorage.setItem(STORE_KEY, JSON.stringify(people)); }catch(e){ alert('Storage error'); }
+  buildMatcher(); renderPeople();
+}
+function buildMatcher(){
+  if(!modelsReady || !people.length){ matcher = null; return; }
+  const labeled = people.map(p => new faceapi.LabeledFaceDescriptors(p.name, p.descriptors.map(d => new Float32Array(d))));
+  matcher = new faceapi.FaceMatcher(labeled, parseFloat($('thr').value));
+}
+
+function applyLang(){
+  const t = T[lang];
+  document.documentElement.lang = lang;
+  $('l-si').classList.toggle('on', lang==='si'); $('l-en').classList.toggle('on', lang==='en');
+  $('t-title').textContent = t.title; document.title = t.title;
+  $('startBtn').textContent = t.start; $('stopBtn').textContent = t.stop;
+  $('t-reg').textContent = t.reg; $('nameInput').placeholder = t.name;
+  $('sampleBtn').textContent = t.sample; $('saveBtn').textContent = t.save;
+  $('t-tip').textContent = t.tip; $('t-people').textContent = t.people;
+  $('exportBtn').textContent = t.export; $('importBtn').textContent = t.import;
+  $('t-thr').textContent = t.thr; $('t-thrHint').textContent = t.thrHint;
+  $('t-foot').textContent = t.foot;
+  $('sampleInfo').textContent = t.samples(pending.length);
+  if(!stream) $('stageMsg').textContent = t.stageIdle;
+  renderPeople();
+}
+
+function renderPeople(){
+  const t = T[lang], ul = $('peopleList');
+  ul.innerHTML = '';
+  if(!people.length){ const li = document.createElement('li'); li.className='hint'; li.textContent = t.none; ul.appendChild(li); return; }
+  people.forEach((p,i)=>{
+    const li = document.createElement('li'); li.className='person';
+    const left = document.createElement('div');
+    const n = document.createElement('span'); n.className='n'; n.textContent = p.name;
+    const c = document.createElement('span'); c.className='c'; c.textContent = `${p.descriptors.length} ${t.photos}`;
+    left.append(n,c);
+    const b = document.createElement('button'); b.textContent = t.del;
+    b.onclick = ()=>{ if(confirm(t.delConfirm(p.name))){ people.splice(i,1); savePeople(); } };
+    li.append(left,b); ul.appendChild(li);
+  });
+}
+
+function setStatus(s){ $('status').textContent = s || ''; }
+
+async function loadModels(){
+  if(modelsReady) return true;
+  setStatus(T[lang].loading);
+  try{
+    await Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+      faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+      faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+    ]);
+    modelsReady = true; buildMatcher(); return true;
+  }catch(e){ console.error(e); setStatus(T[lang].modelErr); return false; }
+}
+
+async function startCamera(){
+  $('startBtn').disabled = true;
+  if(!(await loadModels())){ $('startBtn').disabled = false; return; }
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({video:{width:640,height:480,facingMode:'user'}, audio:false});
+  }catch(e){ console.error(e); setStatus(T[lang].camErr); $('startBtn').disabled = false; return; }
+  const v = $('video'); v.srcObject = stream; v.hidden = false; $('stageMsg').hidden = true;
+  await v.play().catch(()=>{});
+  $('stopBtn').disabled = false; $('sampleBtn').disabled = false; $('saveBtn').disabled = false;
+  setStatus(T[lang].ready);
+  timer = setInterval(loop, 150);
+}
+
+function stopCamera(){
+  clearInterval(timer); timer = null;
+  if(stream){ stream.getTracks().forEach(t=>t.stop()); stream = null; }
+  $('video').hidden = true; $('stageMsg').hidden = false; $('stageMsg').textContent = T[lang].stageIdle;
+  const c = $('overlay'); c.getContext('2d').clearRect(0,0,c.width,c.height);
+  $('startBtn').disabled = false; $('stopBtn').disabled = true; $('sampleBtn').disabled = true; $('saveBtn').disabled = true;
+  setStatus('');
+}
+
+const opts = () => new faceapi.TinyFaceDetectorOptions({inputSize:320, scoreThreshold:0.5});
+
+async function loop(){
+  if(busy || !stream) return; busy = true;
+  try{
+    const v = $('video'), c = $('overlay');
+    if(!v.videoWidth){ busy=false; return; }
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    const ctx = c.getContext('2d'); ctx.clearRect(0,0,c.width,c.height);
+    const results = await faceapi.detectAllFaces(v, opts()).withFaceLandmarks().withFaceDescriptors();
+    if(!results.length){ setStatus(T[lang].noFace); busy=false; return; }
+    setStatus('');
+    if(matcher) matcher.distanceThreshold = parseFloat($('thr').value);
+    results.forEach(r=>{
+      const b = r.detection.box;
+      let label = T[lang].unknown, known = false, dist = null;
+      if(matcher){
+        const m = matcher.findBestMatch(r.descriptor);
+        dist = m.distance;
+        if(m.label !== 'unknown'){ label = m.label; known = true; }
+      }
+      const color = known ? '#35d0a5' : '#f2b84b';
+      ctx.lineWidth = 3; ctx.strokeStyle = color; ctx.strokeRect(b.x,b.y,b.width,b.height);
+      const text = dist!==null ? `${label} (${(1-dist).toFixed(2)})` : label;
+      ctx.font = "600 20px 'Noto Sans Sinhala', sans-serif";
+      const w = ctx.measureText(text).width + 14, h = 30;
+      const ty = b.y - h < 0 ? b.y + b.height : b.y - h;
+      ctx.fillStyle = color; ctx.fillRect(b.x, ty, w, h);
+      ctx.fillStyle = '#06241b'; ctx.fillText(text, b.x + 7, ty + 21);
+    });
+  }catch(e){ console.error(e); }
+  busy = false;
+}
+
+async function captureSample(){
+  const t = T[lang];
+  if(!stream) return;
+  const det = await faceapi.detectSingleFace($('video'), opts()).withFaceLandmarks().withFaceDescriptor();
+  if(!det){ setStatus(t.noFace); return; }
+  pending.push(Array.from(det.descriptor));
+  $('sampleInfo').textContent = t.samples(pending.length);
+}
+
+function savePerson(){
+  const t = T[lang], name = $('nameInput').value.trim();
+  if(!name){ setStatus(t.needName); $('nameInput').focus(); return; }
+  if(!pending.length){ setStatus(t.needSample); return; }
+  const ex = people.find(p => p.name.toLowerCase() === name.toLowerCase());
+  if(ex) ex.descriptors.push(...pending); else people.push({name, descriptors: pending});
+  pending = []; $('nameInput').value = ''; $('sampleInfo').textContent = t.samples(0);
+  savePeople(); setStatus(t.saved(name));
+}
+
+function exportData(){
+  const blob = new Blob([JSON.stringify(people)], {type:'application/json'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'faces.json'; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+}
+function importData(file){
+  const r = new FileReader();
+  r.onload = ()=>{
+    try{
+      const d = JSON.parse(r.result);
+      if(!Array.isArray(d) || !d.every(p => p.name && Array.isArray(p.descriptors))) throw 0;
+      people = d; savePeople(); setStatus(T[lang].imported);
+    }catch(e){ setStatus(T[lang].badFile); }
+  };
+  r.readAsText(file);
+}
+
+$('startBtn').onclick = startCamera;
+$('stopBtn').onclick = stopCamera;
+$('sampleBtn').onclick = captureSample;
+$('saveBtn').onclick = savePerson;
+$('exportBtn').onclick = exportData;
+$('importBtn').onclick = ()=> $('importFile').click();
+$('importFile').onchange = e => { if(e.target.files[0]) importData(e.target.files[0]); e.target.value=''; };
+$('thr').oninput = e => { $('thrVal').textContent = parseFloat(e.target.value).toFixed(2); if(matcher) matcher.distanceThreshold = parseFloat(e.target.value); };
+$('l-si').onclick = ()=>{ lang='si'; localStorage.setItem('face_lang',lang); applyLang(); };
+$('l-en').onclick = ()=>{ lang='en'; localStorage.setItem('face_lang',lang); applyLang(); };
+
+loadPeople(); applyLang();
+</script>
+</body>
+</html>
